@@ -165,6 +165,11 @@ Convenience static that calls `load` before calling `prepare`
 
 Like `normalize` but intended for the `npm pkg fix` command.
 
+The list passed as `opts.changes` records rewrites, including changes to valid
+shorthand. For example, in a package named `example`, fixing
+`"bin": "cli.js"` produces `"bin": { "example": "cli.js" }` and records
+`"bin" was converted to an object`. Use the object form to avoid that rewrite.
+
 ---
 
 ### `PackageJson.update(content)`
