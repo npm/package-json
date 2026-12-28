@@ -370,3 +370,69 @@ t.test('fromContent', async t => {
     }, 'Content data must be a string')
   })
 })
+t.test('failed save preserves the manifest and can be retried', async t => {
+  const before = '{"name":"example","version":"1.0.0"}\n'
+  const path = t.testdir({ 'package.json': before })
+  const filename = join(path, 'package.json')
+  const disk = require('node:fs/promises')
+  let fail = true
+  const fault = Object.assign(new Error('simulated write failure'), { code: 'ENOSPC' })
+  const MockPackageJson = t.mock('../', {
+    'node:fs/promises': {
+      ...disk,
+      async writeFile (target, contents, options) {
+        if (fail) {
+          await disk.writeFile(target, contents.slice(0, 12), options)
+          throw fault
+        }
+        return disk.writeFile(target, contents, options)
+      },
+    },
+  })
+
+  const pkgJson = await MockPackageJson.load(path)
+  pkgJson.update({ version: '2.0.0' })
+  await t.rejects(pkgJson.save(), { code: 'ENOSPC' })
+  t.equal(await disk.readFile(filename, 'utf8'), before)
+  t.same(await disk.readdir(path), ['package.json'])
+
+  fail = false
+  await pkgJson.save()
+  t.equal(JSON.parse(await disk.readFile(filename, 'utf8')).version, '2.0.0')
+  t.same(await disk.readdir(path), ['package.json'])
+})
+
+t.test('save follows the manifest symlink target', async t => {
+  const before = '{"name":"example","version":"1.0.0"}\n'
+  const path = t.testdir({ 'package.json': before, 'target.json': before })
+  const target = join(path, 'target.json')
+  const disk = require('node:fs/promises')
+  // Simulate symlink discovery without requiring elevated privileges on Windows.
+  const MockPackageJson = t.mock('../', {
+    'node:fs/promises': {
+      ...disk,
+      lstat: async () => ({ isSymbolicLink: () => true }),
+      realpath: async () => target,
+    },
+  })
+  const pkgJson = await MockPackageJson.load(path)
+  pkgJson.update({ version: '2.0.0' })
+  await pkgJson.save()
+  t.equal(await disk.readFile(join(path, 'package.json'), 'utf8'), before)
+  t.equal(JSON.parse(await disk.readFile(target, 'utf8')).version, '2.0.0')
+})
+
+t.test('save propagates errors looking up the manifest', async t => {
+  const path = t.testdir({ 'package.json': '{"name":"example"}\n' })
+  const MockPackageJson = t.mock('../', {
+    'node:fs/promises': {
+      ...require('node:fs/promises'),
+      async lstat () {
+        throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
+      },
+    },
+  })
+  const pkgJson = await MockPackageJson.load(path)
+  pkgJson.update({ version: '2.0.0' })
+  await t.rejects(pkgJson.save(), { code: 'EACCES' })
+})
